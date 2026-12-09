@@ -1,4 +1,4 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Meu Financeiro</title>
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Meu Financeiro</title><link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#000000"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Financeiro">
 <style>
 :root{color-scheme:dark;--bg:#0e0f10;--card:#17191b;--in:#101213;--line:#2a2e32;--tx:#f4f5f6;--mu:#969ca3;--g:#35c978;--r:#ff5964;--b:#77a4ff;--o:#ffad62;--gb:#193625;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media(prefers-color-scheme:light){:root:not([data-theme=dark]){color-scheme:light;--bg:#f4f6f9;--card:#fff;--in:#f1f3f6;--line:#e1e6ec;--tx:#182333;--mu:#6b778a;--g:#15845f;--r:#d44a55;--b:#3f6fd1;--o:#c9812c;--gb:#e0f3ea}}
@@ -1652,4 +1652,4 @@ applyTheme();render();
 setInterval(()=>{if(document.visibilityState==='visible'&&IC().auto&&['wealth','home'].includes(page)&&!$('#modal').classList.contains('open'))qRefresh()},60000);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&IC().auto&&Date.now()-QS.at>60000)qRefresh()});
 authInit();
-</script></body></html>
+</script><script>/* App instalável: registra o service worker (só funciona em https ou localhost). */if('serviceWorker'in navigator&&location.protocol!=='file:')addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}))</script></body></html>
