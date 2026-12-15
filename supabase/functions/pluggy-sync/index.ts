@@ -1,6 +1,7 @@
 // Meu Financeiro · pluggy-sync
 // Busca contas e transações do Meu Pluggy e grava na caixa de entrada (tabela bank_tx).
-// As chaves da Pluggy ficam só nos Secrets do Supabase: PLUGGY_CLIENT_ID e PLUGGY_CLIENT_SECRET.
+// Cada usuário usa as próprias chaves da Pluggy, guardadas criptografadas no Vault (tabela pluggy_creds).
+// O segredo só é lido aqui, com a chave service_role, pela função SQL pluggy_get_creds.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 
@@ -13,31 +14,31 @@ const CORS = {
 const json = (b: unknown, s = 200) =>
   new Response(JSON.stringify(b), { status: s, headers: { ...CORS, "Content-Type": "application/json" } });
 
-let cachedKey: { k: string; at: number } | null = null;
-async function apiKey(): Promise<string> {
-  if (cachedKey && Date.now() - cachedKey.at < 90 * 60e3) return cachedKey.k;
-  const clientId = Deno.env.get("PLUGGY_CLIENT_ID"), clientSecret = Deno.env.get("PLUGGY_CLIENT_SECRET");
-  if (!clientId || !clientSecret) throw new Error("missing_secrets");
+// Contexto da requisição: as chaves e a apiKey são sempre de quem está logado (nunca compartilhadas entre usuários)
+type Ctx = { clientId: string; clientSecret: string; key?: string; at?: number };
+async function apiKey(c: Ctx): Promise<string> {
+  if (c.key && Date.now() - (c.at || 0) < 90 * 60e3) return c.key;
+  const { clientId, clientSecret } = c;
   const r = await fetch(API + "/auth", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ clientId, clientSecret }),
   });
   if (!r.ok) throw new Error("pluggy_auth_" + r.status);
   const k = (await r.json()).apiKey;
-  cachedKey = { k, at: Date.now() };
+  c.key = k; c.at = Date.now();
   return k;
 }
-async function get(path: string) {
-  const r = await fetch(API + path, { headers: { "X-API-KEY": await apiKey() } });
+async function get(c: Ctx, path: string) {
+  const r = await fetch(API + path, { headers: { "X-API-KEY": await apiKey(c) } });
   if (!r.ok) throw new Error("pluggy_" + r.status + " " + path.split("?")[0]);
   return r.json();
 }
 const day = (d: Date) => d.toISOString().slice(0, 10);
 
-async function syncItem(admin: ReturnType<typeof createClient>, uid: string, it: any) {
+async function syncItem(c: Ctx, admin: ReturnType<typeof createClient>, uid: string, it: any) {
   const res = { item: it.item_id, accounts: 0, fetched: 0, inserted: 0, error: null as string | null };
   try {
-    const item = await get("/items/" + it.item_id);
+    const item = await get(c, "/items/" + it.item_id);
     await admin.from("bank_items").update({
       name: it.name || item?.connector?.name || null,
       status: item?.status || null,
@@ -45,7 +46,7 @@ async function syncItem(admin: ReturnType<typeof createClient>, uid: string, it:
       consent_expires_at: item?.consentExpiresAt || null,
     }).eq("item_id", it.item_id);
 
-    const accs = (await get("/accounts?itemId=" + it.item_id)).results || [];
+    const accs = (await get(c, "/accounts?itemId=" + it.item_id)).results || [];
     res.accounts = accs.length;
     if (accs.length) {
       await admin.from("bank_accounts").upsert(accs.map((a: any) => ({
@@ -60,7 +61,7 @@ async function syncItem(admin: ReturnType<typeof createClient>, uid: string, it:
     for (const a of accs) {
       let page = 1, pages = 1;
       do {
-        const p = await get(`/transactions?accountId=${a.id}&from=${from}&pageSize=500&page=${page}`);
+        const p = await get(c, `/transactions?accountId=${a.id}&from=${from}&pageSize=500&page=${page}`);
         pages = p.totalPages || 1;
         const rows = (p.results || []).map((t: any) => ({
           ext_id: t.id, pluggy_account_id: a.id, date: String(t.date).slice(0, 10),
@@ -82,7 +83,7 @@ async function syncItem(admin: ReturnType<typeof createClient>, uid: string, it:
   } catch (e) {
     res.error = String((e as Error).message || e);
     await admin.from("bank_items").update({ last_error: res.error }).eq("item_id", it.item_id);
-    if (res.error === "missing_secrets") throw e;
+    if (/^pluggy_auth/.test(res.error)) throw e;
   }
   return res;
 }
@@ -99,11 +100,17 @@ Deno.serve(async (req) => {
   const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   const body = await req.json().catch(() => ({}));
 
+  const { data: cr } = await admin.rpc("pluggy_get_creds", { p_user: uid });
+  const row = Array.isArray(cr) ? cr[0] : cr;
+  if (!row?.client_id || !row?.client_secret) return json({ error: "missing_creds" }, 412);
+  const c: Ctx = { clientId: row.client_id, clientSecret: row.client_secret };
+
   try {
+    if (body.action === "test") { await apiKey(c); return json({ ok: true }); }
     if (body.action === "add") {
       const itemId = String(body.itemId || "").trim();
       if (!/^[0-9a-f-]{36}$/i.test(itemId)) return json({ error: "itemId inválido" }, 400);
-      await get("/items/" + itemId); // confirma que o item existe para estas chaves
+      await get(c, "/items/" + itemId); // confirma que o item existe para estas chaves
       const { data: ex } = await admin.from("bank_items").select("user_id").eq("item_id", itemId).maybeSingle();
       if (ex && ex.user_id !== uid) return json({ error: "Este banco já está ligado a outro usuário" }, 409);
       if (!ex) {
@@ -114,10 +121,10 @@ Deno.serve(async (req) => {
     const q = admin.from("bank_items").select("*").eq("user_id", uid);
     const { data: items } = body.itemId ? await q.eq("item_id", String(body.itemId).trim()) : await q;
     const results = [];
-    for (const it of items || []) results.push(await syncItem(admin, uid, it));
+    for (const it of items || []) results.push(await syncItem(c, admin, uid, it));
     return json({ ok: true, results });
   } catch (e) {
     const m = String((e as Error).message || e);
-    return json({ error: m }, m === "missing_secrets" ? 412 : 502);
+    return json({ error: m }, /^pluggy_auth/.test(m) ? 401 : 502);
   }
 });
