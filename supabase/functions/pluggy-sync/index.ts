@@ -59,10 +59,11 @@ async function syncItem(c: Ctx, admin: ReturnType<typeof createClient>, uid: str
       ? day(new Date(new Date(it.last_sync_at).getTime() - 15 * 864e5))
       : day(new Date(Date.now() - 60 * 864e5));
     for (const a of accs) {
-      let page = 1, pages = 1;
+      // GET /v2/transactions (paginação por cursor; o /transactions antigo responde 410)
+      let next: string | null = `?accountId=${a.id}&dateFrom=${from}T00:00:00.000Z`, guard = 0;
       do {
-        const p = await get(c, `/transactions?accountId=${a.id}&from=${from}&pageSize=500&page=${page}`);
-        pages = p.totalPages || 1;
+        const p = await get(c, "/v2/transactions" + next);
+        next = p.next ? (String(p.next).startsWith("?") ? String(p.next) : "?" + String(p.next).split("?").pop()) : null;
         const rows = (p.results || []).map((t: any) => ({
           ext_id: t.id, pluggy_account_id: a.id, date: String(t.date).slice(0, 10),
           amount: Math.abs(Number(t.amount) || 0),
@@ -76,8 +77,7 @@ async function syncItem(c: Ctx, admin: ReturnType<typeof createClient>, uid: str
           if (error) throw new Error("db " + error.message);
           res.inserted += data || 0;
         }
-        page++;
-      } while (page <= pages);
+      } while (next && ++guard < 200);
     }
     await admin.from("bank_items").update({ last_sync_at: new Date().toISOString(), last_error: null }).eq("item_id", it.item_id);
   } catch (e) {
