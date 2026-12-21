@@ -440,7 +440,18 @@ function fix(s){if(!s.cats)s.cats=[];['tx','days','vehicles','fuelLogs','accts',
 if(s.fuelPlan===undefined)s.fuelPlan=19;if(s.goal===undefined)s.goal=10000;if(s.curVeh===undefined)s.curVeh=s.vehicles[0]?s.vehicles[0].id:null;
 if(!s.order||s.order.includes('bal')||!s.order.includes('ksal'))s.order=DEF_ORDER.slice();if(!s.order.includes('rent')){let i=s.order.indexOf('flow');s.order.splice(i<0?s.order.length:i+1,0,'rent')}
 s.inv.forEach(i=>{if(i.applied===undefined)i.applied=i.amount});if(!s.profile)s.profile={name:'',partner:'',color:'#2563eb'};if(!s.prefs)s.prefs={theme:'auto',hide:[]};if(!s.prefs.hide)s.prefs.hide=[];if(!/^#[0-9a-fA-F]{6}$/.test(String(s.prefs.accent||'')))s.prefs.accent=ACC[0][0];
-if((s.v||0)<8)migr8(s);if((s.v||0)<11)migr11(s);if((s.v||0)<12)s.inv.forEach(i=>{if(!i.type){i.type='outro';i.cur=i.amount;if(i.applied==null)i.applied=i.amount}});if(!s.prefs.inv)s.prefs.inv={token:'',cdi:13.9,ipca:4.5,auto:true};if(!Array.isArray(s.prefs.invTags))s.prefs.invTags=[{id:'acoes',n:'Ações',c:'#3b82f6'},{id:'rf',n:'Renda fixa',c:'#22c55e'},{id:'fii',n:'Fundo imobiliário',c:'#a855f7'},{id:'cripto',n:'Criptomoedas',c:'#f59e0b'}];if((s.v||0)<13)s.inv.forEach(i=>{if(i.tag===undefined)i.tag=tagDef(i.type)});s.tx.forEach(t=>{if(t.type==='transfer'){delete t.acct;delete t.cat}else{delete t.from;delete t.to}});if(!s.rec||typeof s.rec!=='object'||Array.isArray(s.rec))s.rec={};if((s.v||0)<14)migrRec(s);if(!s.bank||typeof s.bank!=='object'||Array.isArray(s.bank))s.bank={};if(!Array.isArray(s.bank.rules))s.bank.rules=[];sane(s);s.v=14;return s}
+if((s.v||0)<8)migr8(s);if((s.v||0)<11)migr11(s);if((s.v||0)<12)s.inv.forEach(i=>{if(!i.type){i.type='outro';i.cur=i.amount;if(i.applied==null)i.applied=i.amount}});if(!s.prefs.inv)s.prefs.inv={token:'',cdi:13.9,ipca:4.5,auto:true};if(!Array.isArray(s.prefs.invTags))s.prefs.invTags=[{id:'acoes',n:'Ações',c:'#3b82f6'},{id:'rf',n:'Renda fixa',c:'#22c55e'},{id:'fii',n:'Fundo imobiliário',c:'#a855f7'},{id:'cripto',n:'Criptomoedas',c:'#f59e0b'}];if((s.v||0)<13)s.inv.forEach(i=>{if(i.tag===undefined)i.tag=tagDef(i.type)});s.tx.forEach(t=>{if(t.type==='transfer'){delete t.acct;delete t.cat}else{delete t.from;delete t.to}});if(!s.rec||typeof s.rec!=='object'||Array.isArray(s.rec))s.rec={};if((s.v||0)<14)migrRec(s);if(!s.bank||typeof s.bank!=='object'||Array.isArray(s.bank))s.bank={};if(!Array.isArray(s.bank.rules))s.bank.rules=[];sane(s);billSettle(s);s.v=14;return s}
+/* Fatura paga quita as compras dela: quando os pagamentos já feitos (transferências pagas para o cartão) cobrem o total
+   de uma fatura, as compras do cartão que ainda estavam pendentes nela passam a pagas. Assim o filtro "Despesas não pagas"
+   e o "a pagar" do mês deixam de mostrar compras de uma fatura já quitada. Marcar a compra como paga também a soma à fatura
+   usada do cartão, o que compensa o pagamento (antes o pagamento abatia um valor que nunca tinha entrado). Pagamento agendado
+   (pendente) não conta. Roda ao abrir os dados (fix) e a cada gravação (save). Não usa r2/ymAdd/txBK porque roda antes deles. */
+function billSettle(s){const mA=(k,n)=>{let d=new Date(+k.slice(0,4),+k.slice(5,7)-1+n,1);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')},R=v=>Math.round(v*100)/100,okD=d=>/^\d{4}-\d{2}-\d{2}$/.test(String(d||''));
+(s.cards||[]).forEach(c=>{let C=+c.closing||0,bk=t=>{if(t.bk)return t.bk;let k=t.date.slice(0,7);if(C&&+t.date.slice(8)>Math.min(C,new Date(+k.slice(0,4),+k.slice(5,7),0).getDate()))k=mA(k,1);return k},
+it=(s.tx||[]).filter(t=>!t.po&&t.acct===c.id&&t.type!=='transfer'&&okD(t.date)),ks=[...new Set(it.filter(t=>!t.paid).map(bk))];
+ks.forEach(k=>{let b=it.filter(t=>bk(t)===k),tot=R(b.reduce((a,t)=>a+(t.type==='income'?-t.amount:+t.amount||0),0)),cy=cardCyc(c,k),nx=cardCyc(c,mA(k,1)),
+pd=R(s.tx.filter(t=>!t.po&&t.paid&&t.type==='transfer'&&t.to===c.id&&okD(t.date)&&(t.bk?t.bk===k:t.date>cy.e&&t.date<=nx.e)).reduce((a,t)=>a+(+t.amount||0),0));
+if(tot>0&&pd>=tot)b.filter(t=>!t.paid).forEach(t=>{t.paid=true;c.used=R((+c.used||0)+(t.type==='income'?-t.amount:+t.amount||0))})})})}
 /* Lançamentos fixos: db.rec[gid] guarda o modelo da série e até que mês já foi criada (made). recSync() cria os meses que faltam
    até 12 meses à frente; end marca o último mês quando o usuário exclui "este e os próximos". Mês excluído sozinho não volta,
    porque só se criam meses depois de made. */
@@ -514,7 +525,7 @@ const curK=()=>iso(new Date()).slice(0,7),liveSnap=()=>({inv:r2(sum(inIn(),i=>i.
 const inIn=()=>db.inv.filter(i=>!i.out);
 const snapOf=k=>k===curK()?liveSnap():db.snaps[k]||null;
 let PW=0;function persist(q){try{if(db.snaps)db.snaps[curK()]=liveSnap();localStorage.setItem(K,JSON.stringify(db));PW=0}catch(e){if(!PW){PW=1;setTimeout(()=>alert('Não consegui salvar neste aparelho (o armazenamento do navegador pode estar cheio ou bloqueado). '+(SU?'As alterações continuam indo para a sua conta na nuvem.':'Para não perder nada, exporte um backup em Ajustes → Dados e backup ou entre na sua conta.')),0)}}if(!q)syncMark()}
-function save(){persist();render()}
+function save(){billSettle(db);persist();render()}
 function seed(){return fix({cats:baseCats(),accts:[{id:nid(),name:'Conta principal',icon:'🏦',balance:0}]})}
 const fa=n=>db.accts.find(x=>x.id===n)||db.cards.find(x=>x.id===n)||db.accts.find(x=>x.name===n)||db.cards.find(x=>x.name===n);
 const an=n=>{let a=fa(n);return a?(a.icon||(db.accts.includes(a)?'🏦':'💳'))+' '+a.name:n||''};
