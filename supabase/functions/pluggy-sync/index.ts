@@ -34,6 +34,10 @@ async function get(c: Ctx, path: string) {
   return r.json();
 }
 const day = (d: Date) => d.toISOString().slice(0, 10);
+// Data no fuso de São Paulo. Meia-noite UTC em ponto é "só data" e fica como veio.
+const localDay = (s: string) => /T00:00:00(\.0+)?Z$/.test(s) || !s.includes("T")
+  ? s.slice(0, 10)
+  : new Date(s).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
 
 async function syncItem(c: Ctx, admin: ReturnType<typeof createClient>, uid: string, it: any) {
   const res = { item: it.item_id, accounts: 0, fetched: 0, inserted: 0, error: null as string | null };
@@ -65,7 +69,7 @@ async function syncItem(c: Ctx, admin: ReturnType<typeof createClient>, uid: str
         const p = await get(c, "/v2/transactions" + next);
         next = p.next ? (String(p.next).startsWith("?") ? String(p.next) : "?" + String(p.next).split("?").pop()) : null;
         const rows = (p.results || []).map((t: any) => ({
-          ext_id: t.id, pluggy_account_id: a.id, date: String(t.date).slice(0, 10),
+          ext_id: t.id, pluggy_account_id: a.id, date: localDay(String(t.date)),
           amount: Math.abs(Number(t.amount) || 0),
           direction: t.type === "CREDIT" ? "in" : "out",
           description: t.merchant?.name || t.description || t.descriptionRaw || "",
